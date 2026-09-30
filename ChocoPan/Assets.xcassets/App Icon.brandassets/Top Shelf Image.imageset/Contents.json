@@ -1,10 +1,12 @@
 {
   "images" : [
     {
+      "filename" : "dfsdfsdg.jpg",
       "idiom" : "tv",
       "scale" : "1x"
     },
     {
+      "filename" : "ddfgrbrt.jpg",
       "idiom" : "tv",
       "scale" : "2x"
     }
