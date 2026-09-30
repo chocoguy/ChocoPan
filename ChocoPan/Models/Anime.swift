@@ -139,7 +139,7 @@ extension Anime {
         )
     }
 
-    /// Reverts a record to the unresolved placeholder presentation.
+
     func markUnresolved(number: Int, state: AnimeMetadataState) {
         metadataState = state
         unresolvedNumber = number
@@ -147,21 +147,29 @@ extension Anime {
         title = folderName
     }
 
-    /// Where the poster is fetched from. Prefers the typed URL, falling back to the string field
-    /// for rows imported before `posterWebURL` existed — those only fill in on the next scan.
+  
     var posterSource: URL? {
         posterWebURL ?? posterURL.flatMap { URL(string: $0) }
     }
 
-    /// Regular episodes first, then OVAs, each ascending by number.
+    
     var orderedEpisodes: [AnimeEpisode] {
         episodes.sorted {
             ($0.isOva ? 1 : 0, $0.episodeNumber) < ($1.isOva ? 1 : 0, $1.episodeNumber)
         }
     }
 
-    /// What the play button offers: the episode left partway through, otherwise the first
-    /// unwatched one, otherwise the start of the show again.
+ 
+    func episode(after episode: AnimeEpisode) -> AnimeEpisode? {
+        let ordered = orderedEpisodes
+        guard let index = ordered.firstIndex(where: { $0.animeEpisodeId == episode.animeEpisodeId }),
+              ordered.indices.contains(index + 1) else {
+            return nil
+        }
+        return ordered[index + 1]
+    }
+
+   
     var nextEpisode: AnimeEpisode? {
         let ordered = orderedEpisodes
         let inProgress = ordered

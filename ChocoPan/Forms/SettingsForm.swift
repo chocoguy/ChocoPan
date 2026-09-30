@@ -12,6 +12,7 @@ struct SettingsForm: View {
     @State private var cacheStatistics = CacheStatistics(fileCount: 0, byteCount: 0)
 
     private let navigation = LibraryNavigation.shared
+    private let rescanner = LibraryRescanner.shared
 
     var body: some View {
         if let source = librarySources.first {
@@ -61,14 +62,27 @@ struct SettingsForm: View {
                         Text(detail(for: source))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+
+                        if let status = rescanner.statusMessage {
+                            Text(status)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                     }
 
                     HStack(spacing: 20) {
+                        Button {
+                            Task { await rescanner.rescan(source, mode: .full, context: context) }
+                        } label: {
+                            Label("Rescan Library", systemImage: "arrow.triangle.2.circlepath")
+                        }
                         Button("Reconfigure") { navigation.isShowingSetup = true }
                         Button("Remove Library", role: .destructive) {
                             isConfirmingRemoval = true
                         }
                     }
+              
+                    .disabled(rescanner.isRunning)
                 }
 
                 if let settings {
@@ -86,7 +100,7 @@ struct SettingsForm: View {
             .padding(80)
         }
         .task {
-            // Creates the singleton on first run; @Query picks it up from there.
+    
             _ = ChocoPanSettings.shared(in: context)
             cacheStatistics = await ImageCacher.shared.statistics()
         }

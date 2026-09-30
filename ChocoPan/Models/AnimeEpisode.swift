@@ -59,4 +59,18 @@ extension AnimeEpisode {
     var displayLabel: String {
         isOva ? "OVA \(episodeNumber)" : "Episode \(episodeNumber)"
     }
+
+    var shortLabel: String {
+        isOva ? "OVA \(episodeNumber)" : "Ep \(episodeNumber)"
+    }
+
+
+    var progressFraction: Double? {
+        guard episodeLengthSeconds > 0, playbackPositionSeconds > 0 else { return nil }
+        return min(1, playbackPositionSeconds / episodeLengthSeconds)
+    }
+
+    var remainingSeconds: Double {
+        max(0, episodeLengthSeconds - playbackPositionSeconds)
+    }
 }

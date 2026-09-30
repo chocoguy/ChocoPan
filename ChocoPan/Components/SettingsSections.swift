@@ -16,6 +16,7 @@ struct SettingsCard<Content: View>: View {
         .padding(32)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        .focusSection()
     }
 }
 
@@ -230,7 +231,7 @@ struct LibrarySettingsSection: View {
         SettingsCard(title: "Library") {
             SettingsToggle(
                 title: "Scan on Launch",
-                detail: "Look for new folders and episodes when ChocoPan opens.",
+                detail: "Look for new episodes of your shows when ChocoPan opens. New shows need a Rescan Library.",
                 isOn: $settings.autoScanOnLaunch
             )
 

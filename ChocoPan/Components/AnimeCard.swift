@@ -39,7 +39,7 @@ struct AnimeCard: View {
                 Button {
                     onPlay(episode)
                 } label: {
-                    Label(playTitle(for: episode), systemImage: "play.fill")
+                    Label(episode.shortLabel, systemImage: "play.fill")
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -86,10 +86,6 @@ struct AnimeCard: View {
                 .foregroundStyle(.white)
                 .padding(10)
         }
-    }
-
-    private func playTitle(for episode: AnimeEpisode) -> String {
-        episode.isOva ? "OVA \(episode.episodeNumber)" : "Ep \(episode.episodeNumber)"
     }
 
     private var subtitle: String {

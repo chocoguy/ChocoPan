@@ -288,12 +288,7 @@ final class PlaybackSession {
     }
 
     private func nextEpisode() -> AnimeEpisode? {
-        guard let ordered = anime?.orderedEpisodes,
-              let index = ordered.firstIndex(where: { $0.animeEpisodeId == episode.animeEpisodeId }),
-              ordered.indices.contains(index + 1) else {
-            return nil
-        }
-        return ordered[index + 1]
+        anime?.episode(after: episode)
     }
 
     private func beginCountdown(to next: AnimeEpisode) {

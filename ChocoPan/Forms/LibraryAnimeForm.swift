@@ -6,6 +6,9 @@ struct LibraryAnimeForm: View {
     var onPlay: (AnimeEpisode) -> Void = { _ in }
 
     @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var isEditing = false
 
     private static let posterWidth: CGFloat = 300
     private var posterHeight: CGFloat { Self.posterWidth * 3 / 2 }
@@ -15,9 +18,11 @@ struct LibraryAnimeForm: View {
             VStack(alignment: .leading, spacing: 44) {
                 header
                 episodeGrid
-                animeSettings
             }
             .padding(60)
+        }
+        .navigationDestination(isPresented: $isEditing) {
+            LibraryAnimeEditForm(anime: anime) { dismiss() }
         }
     }
 
@@ -105,18 +110,21 @@ struct LibraryAnimeForm: View {
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 36) {
-                ForEach(episodes) { episode in
-                    EpisodeCard(
-                        episode: episode,
-                        thumbnailSource: thumbnailSource,
-                        thumbnailWidth: thumbnailWidth
-                    ) {
-                        onPlay(episode)
-                    }
+        }
+
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 36) {
+            ForEach(episodes) { episode in
+                EpisodeCard(
+                    episode: episode,
+                    thumbnailSource: thumbnailSource,
+                    thumbnailWidth: thumbnailWidth
+                ) {
+                    onPlay(episode)
                 }
             }
+
+   
+            AnimeSettingsCard { isEditing = true }
         }
     }
 
@@ -132,16 +140,32 @@ struct LibraryAnimeForm: View {
         guard settings.generateThumbnailsOnScan, let source = anime.source else { return nil }
         return ThumbnailSource(source)
     }
+}
 
+struct AnimeSettingsCard: View {
+    let onOpen: () -> Void
 
-    private var animeSettings: some View {
-        HStack {
-            Spacer()
-            // TODO: per-show preferences (audio and subtitle track, MAL link) live here.
-            Button("Anime Settings") {}
-            Spacer()
+    private var height: CGFloat { EpisodeCard.width * 9 / 16 }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Button(action: onOpen) {
+                ZStack {
+                    Rectangle().fill(.quaternary)
+                    Image(systemName: "gearshape.fill")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(width: EpisodeCard.width, height: height)
+                .clipShape(.rect(cornerRadius: 10))
+            }
+            .buttonStyle(.card)
+
+            Text("Anime Settings")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
-        .padding(.top, 20)
+        .frame(width: EpisodeCard.width)
     }
 }
 
@@ -230,21 +254,3 @@ struct EpisodeCard: View {
     }
 }
 
-#Preview {
-    LibraryAnimeForm(
-        anime: Anime(
-            folderPath: "Anime/Madoka",
-            folderName: "Madoka",
-            title: "Mahou Shoujo Madoka★Magica",
-            year: 2011,
-            episodeCount: 12,
-            seasonName: "winter",
-            mediaTypeName: "tv",
-            tags: ["Award Winning", "Drama", "Mahou Shoujo"],
-            studios: ["Shaft"],
-            synopsis: "Madoka Kaname and Sayaka Miki are regular middle school girls with regular "
-                + "lives, but all that changes when they encounter Kyuubey."
-        )
-    )
-    .modelContainer(ChocoPanModelContainer.preview)
-}

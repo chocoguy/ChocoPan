@@ -17,6 +17,8 @@ nonisolated struct AnimeSearchResult: Identifiable, Hashable, Sendable {
     let seasonName: String?
     let onAir: Date?
     let synopsis: String?
+    /// The full record the result came from, so picking it can be applied without another fetch.
+    let payload: APIAnime
     var displayTitle: String {
         titleShort ?? title
     }
@@ -224,7 +226,8 @@ actor AniTrakApiController {
             mediaTypeName: api.mediaType?.name,
             seasonName: api.season?.name,
             onAir: api.onAir,
-            synopsis: api.synopsis
+            synopsis: api.synopsis,
+            payload: api
         )
     }
     

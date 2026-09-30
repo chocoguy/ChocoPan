@@ -2,6 +2,8 @@ import SwiftUI
 import SwiftData
 
 struct ContentView: View {
+    @Environment(\.modelContext) private var context
+
     //CLI stuff
     @State private var isPlayerPresented = ProcessInfo.processInfo.arguments.contains("-playTestMedia")
 
@@ -23,6 +25,16 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $isPlayerPresented) {
             PlayerTestView()
         }
+        .task { await scanOnLaunch() }
+    }
+
+
+    private func scanOnLaunch() async {
+        guard ChocoPanSettings.shared(in: context).autoScanOnLaunch,
+              let source = try? context.fetch(FetchDescriptor<LibrarySource>()).first else {
+            return
+        }
+        await LibraryRescanner.shared.rescan(source, mode: .episodes, context: context)
     }
 }
 
