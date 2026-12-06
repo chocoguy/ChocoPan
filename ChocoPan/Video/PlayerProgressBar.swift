@@ -6,7 +6,11 @@ struct PlayerProgressBar: View {
     var isFocused = false
     var pending: Double?
 
-    private static let labelWidth: CGFloat = 140
+    /// Minimum space kept between the elapsed and total labels before the total is hidden.
+    private static let labelGap: CGFloat = 24
+
+    @State private var elapsedWidth: CGFloat = 0
+    @State private var totalWidth: CGFloat = 0
 
     private var shown: Double { pending ?? position }
 
@@ -41,13 +45,21 @@ struct PlayerProgressBar: View {
                 }
                 .frame(height: tickHeight)
 
+                let elapsedX = min(max(playhead - elapsedWidth / 2, 0), max(0, width - elapsedWidth))
+                let showsTotal = elapsedX + elapsedWidth + Self.labelGap <= width - totalWidth
+
                 ZStack(alignment: .topLeading) {
                     Text(FormatDuration(seconds: shown))
-                        .frame(width: Self.labelWidth)
-                        .offset(x: min(max(playhead - Self.labelWidth / 2, 0), max(0, width - Self.labelWidth)))
+                        .fixedSize()
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { elapsedWidth = $0 }
+                        .offset(x: elapsedX)
 
                     Text(FormatDuration(seconds: duration))
+                        .fixedSize()
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { totalWidth = $0 }
                         .frame(maxWidth: .infinity, alignment: .trailing)
+                        .opacity(showsTotal ? 1 : 0)
+                        .animation(.easeOut(duration: 0.18), value: showsTotal)
                 }
                 .frame(height: 26)
             }

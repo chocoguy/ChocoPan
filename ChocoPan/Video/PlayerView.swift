@@ -3,6 +3,8 @@ import SwiftUI
 
 struct PlayerView: View {
     let episode: AnimeEpisode
+    /// When set, plays this URL instead of opening the episode over SMB.
+    var streamURL: URL? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
@@ -23,7 +25,9 @@ struct PlayerView: View {
         }
         .task(id: attempt) {
             let settings = ChocoPanSettings.shared(in: context)
-            let created = PlaybackSession(episode: episode, settings: settings, context: context)
+            let created = PlaybackSession(
+                episode: episode, settings: settings, context: context, streamURL: streamURL
+            )
             session = created
             await created.start()
         }
@@ -73,12 +77,7 @@ struct PlayerView: View {
                 MPVPlayerView(coordinator: coordinator)
                     .ignoresSafeArea()
 
-                if coordinator.isBuffering {
-                    ProgressView()
-                        .controlSize(.large)
-                        .padding(30)
-                        .background(.black.opacity(0.5), in: .circle)
-                }
+                BufferingIndicator(coordinator: coordinator)
 
                 PlayerOverlay(
                     coordinator: coordinator,
@@ -169,5 +168,21 @@ struct PlayerView: View {
         session = nil
         openSection = nil
         attempt += 1
+    }
+}
+
+
+/// Observes the coordinator itself: `PlayerView` only tracks the session, so reading
+/// `isBuffering` there never refreshed the spinner.
+private struct BufferingIndicator: View {
+    @ObservedObject var coordinator: MPVPlayerView.Coordinator
+
+    var body: some View {
+        if coordinator.isBuffering {
+            ProgressView()
+                .controlSize(.large)
+                .padding(30)
+                .background(.black.opacity(0.5), in: .circle)
+        }
     }
 }

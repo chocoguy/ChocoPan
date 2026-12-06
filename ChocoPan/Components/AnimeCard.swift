@@ -39,15 +39,17 @@ struct AnimeCard: View {
                 Button {
                     onPlay(episode)
                 } label: {
-                    Label(episode.shortLabel, systemImage: "play.fill")
+                    Image(systemName: "play.fill")
                         .frame(maxWidth: .infinity)
                 }
+                .accessibilityLabel("Play \(episode.shortLabel)")
             }
 
             Button(action: onOpenShow) {
-                Label("Show", systemImage: "arrow.up.forward.app")
+                Image(systemName: "arrow.up.forward.app")
                     .frame(maxWidth: .infinity)
             }
+            .accessibilityLabel("Go to Show")
         }
         .font(.caption)
         .lineLimit(1)

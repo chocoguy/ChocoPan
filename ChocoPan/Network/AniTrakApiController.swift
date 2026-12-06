@@ -20,7 +20,9 @@ nonisolated struct AnimeSearchResult: Identifiable, Hashable, Sendable {
     /// The full record the result came from, so picking it can be applied without another fetch.
     let payload: APIAnime
     var displayTitle: String {
-        titleShort ?? title
+        guard let romanized = titleRomanized?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !romanized.isEmpty else { return title }
+        return romanized
     }
 
 
@@ -202,6 +204,15 @@ actor AniTrakApiController {
     //-----------------------------
     
     
+    // MARK: - Request Helpers
+
+    /// A request that carries the sync password in the `X-Sync-Password` header.
+    private func authorizedRequest(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.setValue(Self.syncPassword, forHTTPHeaderField: "X-Sync-Password")
+        return request
+    }
+
     // MARK: - Mapping Helpers
 
     // The API sends "0001-01-01T00:00:00"  instead of
@@ -236,34 +247,34 @@ actor AniTrakApiController {
         guard var components = URLComponents(url: baseURL.appendingPathComponent("anime/search"), resolvingAgainstBaseURL: true) else {
             throw URLError(.badURL)
         }
-        components.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "password", value: Self.syncPassword)]
-        
+        components.queryItems = [URLQueryItem(name: "q", value: query)]
+
         guard let url = components.url else {
             throw URLError(.badURL)
         }
-        
-        let (data, response) = try await URLSession.shared.data(from: url)
-        
+
+        let (data, response) = try await URLSession.shared.data(for: authorizedRequest(url))
+
         if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
             throw URLError(.badServerResponse)
         }
-        
+
         let apiResults = try decoder.decode([APIAnime].self, from: data)
         return apiResults.map { mapToSearchResult($0) }
     }
-    
-    
+
+
     func searchForceWeb(query: String) async throws -> [AnimeSearchResult] {
         guard var components = URLComponents(url: baseURL.appendingPathComponent("anime/search/forceweb"), resolvingAgainstBaseURL: true) else {
             throw URLError(.badURL)
         }
-        components.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "password", value: Self.syncPassword)]
-        
+        components.queryItems = [URLQueryItem(name: "q", value: query)]
+
         guard let url = components.url else {
             throw URLError(.badURL)
         }
-        
-        let (data, response) = try await URLSession.shared.data(from: url)
+
+        let (data, response) = try await URLSession.shared.data(for: authorizedRequest(url))
         
         if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
             throw URLError(.badServerResponse)
@@ -310,19 +321,9 @@ actor AniTrakApiController {
             throw URLError(.badURL)
         }
 
-        guard var components = URLComponents(
-            url: baseURL.appendingPathComponent("anime/search/batch"),
-            resolvingAgainstBaseURL: true
-        ) else {
-            throw URLError(.badURL)
-        }
-        components.queryItems = [URLQueryItem(name: "password", value: Self.syncPassword)]
+        let url = baseURL.appendingPathComponent("anime/search/batch")
 
-        guard let url = components.url else {
-            throw URLError(.badURL)
-        }
-
-        var request = URLRequest(url: url)
+        var request = authorizedRequest(url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(BatchAnimeSearchRequest(titles: titles))
@@ -340,19 +341,9 @@ actor AniTrakApiController {
     static let batchLimit = 100
 
     func syncAnime(malId: Int) async throws -> Int {
-        guard var components = URLComponents(
-            url: baseURL.appendingPathComponent("anime/\(malId)/sync"),
-            resolvingAgainstBaseURL: true
-        ) else {
-            throw URLError(.badURL)
-        }
-        components.queryItems = [URLQueryItem(name: "password", value: Self.syncPassword)]
+        let url = baseURL.appendingPathComponent("anime/\(malId)/sync")
 
-        guard let url = components.url else {
-            throw URLError(.badURL)
-        }
-
-        let (data, response) = try await URLSession.shared.data(from: url)
+        let (data, response) = try await URLSession.shared.data(for: authorizedRequest(url))
 
         if let httpResponse = response as? HTTPURLResponse,
            !(200...299).contains(httpResponse.statusCode) {

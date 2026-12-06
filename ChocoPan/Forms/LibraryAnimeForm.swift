@@ -7,6 +7,7 @@ struct LibraryAnimeForm: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Query private var settingsRecords: [ChocoPanSettings]
 
     @State private var isEditing = false
 
@@ -94,9 +95,10 @@ struct LibraryAnimeForm: View {
         if !anime.studios.isEmpty {
             lines.append("Studios: \(anime.studios.joined(separator: ", "))")
         }
-        if !anime.tags.isEmpty {
-            lines.append("Tags: \(anime.tags.joined(separator: " | "))")
-        }
+        // Tags hidden: long tag lists push the header down and hide the nav bar.
+        // if !anime.tags.isEmpty {
+        //     lines.append("Tags: \(anime.tags.joined(separator: " | "))")
+        // }
 
         return lines
     }
@@ -132,7 +134,10 @@ struct LibraryAnimeForm: View {
         [GridItem(.adaptive(minimum: EpisodeCard.width), spacing: 28, alignment: .top)]
     }
 
-    private var settings: ChocoPanSettings { ChocoPanSettings.shared(in: context) }
+    /// From the query, not a fetch per access: views read this several times per render.
+    private var settings: ChocoPanSettings {
+        settingsRecords.first ?? ChocoPanSettings.shared(in: context)
+    }
 
     private var thumbnailWidth: Int { settings.thumbnailMaxWidth }
 

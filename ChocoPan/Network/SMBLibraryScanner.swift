@@ -7,6 +7,8 @@ nonisolated struct ScannedFolder: Sendable, Identifiable {
     let path: String
     let modified: Date?
     var files: [ScannedFile] = []
+    /// Video files that exist but were modified too recently to import (likely still copying).
+    var unsettledPaths: Set<String> = []
 
     var id: String { path }
 }
@@ -63,9 +65,11 @@ nonisolated enum SMBLibraryScanner {
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    static func scanEpisodes(session: SMBSession, folder: ScannedFolder) async throws -> [ScannedFile] {
+    static func scanEpisodes(session: SMBSession, folder: ScannedFolder) async throws -> ScannedFolder {
         let entries = try await session.listDirectory(path: folder.path, recursive: false)
-        return files(from: entries, folderPath: folder.path)
+        var scanned = folder
+        (scanned.files, scanned.unsettledPaths) = files(from: entries, folderPath: folder.path)
+        return scanned
     }
 
     // MARK: - Assembly
@@ -75,6 +79,7 @@ nonisolated enum SMBLibraryScanner {
 
         var folders: [String: ScannedFolder] = [:]
         var pendingFiles: [String: [ScannedFile]] = [:]
+        var unsettled: [String: Set<String>] = [:]
 
         for entry in entries {
             guard let name = entry.name else { continue }
@@ -92,11 +97,12 @@ nonisolated enum SMBLibraryScanner {
                     modified: entry.contentModificationDate
                 )
             } else {
-                guard components.count == 2,
-                      let file = makeFile(entry: entry, name: name, relativePath: full) else {
-                    continue
+                guard components.count == 2, isUsableFile(name) else { continue }
+                if let file = makeFile(entry: entry, name: name, relativePath: full) {
+                    pendingFiles[top, default: []].append(file)
+                } else {
+                    unsettled[top, default: []].insert(full)
                 }
-                pendingFiles[top, default: []].append(file)
             }
         }
 
@@ -104,23 +110,35 @@ nonisolated enum SMBLibraryScanner {
             .map { folder in
                 var folder = folder
                 folder.files = numbered(pendingFiles[folder.name] ?? [])
+                folder.unsettledPaths = unsettled[folder.name] ?? []
                 return folder
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private static func files(from entries: [[URLResourceKey: Any]], folderPath: String) -> [ScannedFile] {
+    private static func files(
+        from entries: [[URLResourceKey: Any]],
+        folderPath: String
+    ) -> (files: [ScannedFile], unsettled: Set<String>) {
         let prefix = normalized(folderPath)
-        let collected = entries.compactMap { entry -> ScannedFile? in
-            guard !entry.isDirectory, let name = entry.name else { return nil }
+        var collected: [ScannedFile] = []
+        var unsettled: Set<String> = []
+
+        for entry in entries {
+            guard !entry.isDirectory, let name = entry.name, isUsableFile(name) else { continue }
             let full = normalized(entry.path ?? join(folderPath, name))
             guard let relative = strip(prefix: prefix, from: full),
-                  !relative.contains("/") else { return nil }
-            return makeFile(entry: entry, name: name, relativePath: full)
+                  !relative.contains("/") else { continue }
+            if let file = makeFile(entry: entry, name: name, relativePath: full) {
+                collected.append(file)
+            } else {
+                unsettled.insert(full)
+            }
         }
-        return numbered(collected)
+        return (numbered(collected), unsettled)
     }
 
+    /// `nil` for an unusable name, or for a file modified within `settleInterval` (still copying).
     private static func makeFile(
         entry: [URLResourceKey: Any],
         name: String,

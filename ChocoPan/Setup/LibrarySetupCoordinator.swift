@@ -7,6 +7,8 @@ import SwiftUI
 final class LibrarySetupCoordinator {
     enum Step: Equatable {
         case instructions
+        /// The hardcoded Big Buck Bunny demo, for trying the app without an SMB share.
+        case demo
         case credentials
         case selectShare
         case scanning
@@ -82,6 +84,7 @@ final class LibrarySetupCoordinator {
     func back() {
         switch step {
         case .instructions, .scanning, .summary: break
+        case .demo: step = .instructions
         case .credentials: step = .instructions
         case .selectShare: step = .credentials
         }

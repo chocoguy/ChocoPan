@@ -201,13 +201,13 @@ struct PlayerOverlay: View {
         let position = coordinator.timePos
         let duration = coordinator.duration
 
-        if settings.skipOpeningSeconds > 0, position < 300 {
-            return ("Skip Intro", settings.skipOpeningSeconds)
-        }
         if settings.skipEndingSeconds > 0,
            duration > 0,
            duration - position < settings.skipEndingSeconds + 60 {
             return ("Skip Ending", settings.skipEndingSeconds)
+        }
+        if settings.skipOpeningSeconds > 0 {
+            return ("Skip Intro", settings.skipOpeningSeconds)
         }
         return nil
     }
@@ -229,7 +229,10 @@ private struct IconLabel: View {
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.title2)
+            .resizable()
+            .scaledToFit()
+            .fontWeight(.medium)
+            .frame(width: 38, height: 38)
             .frame(width: 78, height: 78)
             .foregroundStyle(isFocused ? Color.black : Color.white)
             .background(.white.opacity(isFocused ? 1 : 0.2), in: .circle)

@@ -11,19 +11,24 @@ nonisolated struct PlayerConfiguration: Sendable {
     var playbackSpeed: Double = 1
     var matchesContentFrameRate = false
     var extraOptions: [MPVOption] = []
+    /// Observe fps, A/V sync, dropped frames and cache. These change every frame, so they are
+    /// only worth reporting while something shows them.
+    var observesStats = true
 
     init(
         hardwareDecoding: Bool = true,
         logLevel: String = PlayerConfiguration.developmentLogLevel,
         playbackSpeed: Double = 1,
         matchesContentFrameRate: Bool = false,
-        extraOptions: [MPVOption] = []
+        extraOptions: [MPVOption] = [],
+        observesStats: Bool = true
     ) {
         self.hardwareDecoding = hardwareDecoding
         self.logLevel = logLevel
         self.playbackSpeed = playbackSpeed
         self.matchesContentFrameRate = matchesContentFrameRate
         self.extraOptions = extraOptions
+        self.observesStats = observesStats
     }
 
     static var developmentLogLevel: String {
@@ -45,7 +50,8 @@ extension PlayerConfiguration {
             logLevel: settings.mpvLogLevel.mpvValue,
             playbackSpeed: settings.defaultPlaybackSpeed,
             matchesContentFrameRate: settings.matchContentFrameRate,
-            extraOptions: Self.parseOptions(settings.extraMpvOptions)
+            extraOptions: Self.parseOptions(settings.extraMpvOptions),
+            observesStats: settings.showStatsOverlay
         )
     }
 

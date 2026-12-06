@@ -8,6 +8,7 @@ struct LastWatchedForm: View {
         sort: [SortDescriptor(\AnimeEpisode.lastPlayedDate, order: .reverse)]
     )
     private var history: [AnimeEpisode]
+    @Query private var settingsRecords: [ChocoPanSettings]
 
     @Environment(\.modelContext) private var context
 
@@ -247,7 +248,10 @@ struct LastWatchedForm: View {
 
 
 
-    private var settings: ChocoPanSettings { ChocoPanSettings.shared(in: context) }
+    /// From the query, not a fetch per access: views read this several times per render.
+    private var settings: ChocoPanSettings {
+        settingsRecords.first ?? ChocoPanSettings.shared(in: context)
+    }
 
     private func thumbnailSource(for anime: Anime) -> ThumbnailSource? {
         guard settings.generateThumbnailsOnScan, let source = anime.source else { return nil }

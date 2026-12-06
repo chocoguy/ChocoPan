@@ -353,6 +353,7 @@ private struct MalRematchCard: View {
                 LazyVStack(alignment: .leading, spacing: 24) {
                     ForEach(results) { result in
                         SearchResultRow(result: result, isCurrent: result.malId == anime.malId) {
+                            if searchedWeb { Self.requestServerSync(malId: result.malId) }
                             onPick(result)
                         }
                     }
@@ -406,6 +407,19 @@ private struct MalRematchCard: View {
     private func cancel() {
         searchTask?.cancel()
         onCancel()
+    }
+
+    /// Shows found through the MyAnimeList web search may be new to the AniTrak server,
+    /// so ask it to pull the full record. Fire-and-forget: the pick already has its data.
+    private static func requestServerSync(malId: Int) {
+        guard malId > 0 else { return }
+        Task.detached(priority: .utility) {
+            do {
+                _ = try await AniTrakApiController.shared.syncAnime(malId: malId)
+            } catch {
+                print("AniTrak sync for MAL #\(malId) failed: \(error)")
+            }
+        }
     }
 
     private static func message(for error: Error) -> String {

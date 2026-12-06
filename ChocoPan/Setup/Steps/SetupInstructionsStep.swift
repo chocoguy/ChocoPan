@@ -3,6 +3,7 @@ import SwiftUI
 /// Explains the folder layout the scanner expects before asking for any credentials.
 struct SetupInstructionsStep: View {
     let onContinue: () -> Void
+    let onTryDemo: () -> Void
 
     private struct Rule: Identifiable {
         let symbol: String
@@ -63,32 +64,12 @@ struct SetupInstructionsStep: View {
         } actions: {
             Button("Continue", action: onContinue)
                 .buttonStyle(.borderedProminent)
+            Button("Try Demo", action: onTryDemo)
         }
     }
 }
 
 
-    private func row(
-        _ name: String,
-        symbol: String,
-        indent: Int,
-        emphasized: Bool = false,
-        muted: Bool = false
-    ) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .font(.caption)
-                .foregroundStyle(emphasized ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .frame(width: 22)
-            Text(name)
-                .font(.callout)
-                .fontWeight(emphasized ? .semibold : .regular)
-                .foregroundStyle(muted ? .secondary : .primary)
-        }
-        .padding(.leading, CGFloat(indent) * 28)
-    }
-
-
 #Preview {
-    SetupInstructionsStep(onContinue: {})
+    SetupInstructionsStep(onContinue: {}, onTryDemo: {})
 }

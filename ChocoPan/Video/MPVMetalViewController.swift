@@ -7,6 +7,8 @@ import UIKit
 final class MPVMetalViewController: UIViewController {
     nonisolated(unsafe) private var mpv: OpaquePointer?
     nonisolated private let queue = DispatchQueue(label: "com.vanillacoffeesoft.ChocoPan.mpv", qos: .userInitiated)
+    /// Guards `mpv` so the handle is never destroyed while another thread is using it.
+    nonisolated private let handleLock = NSLock()
 
     private let metalLayer = MetalLayer()
 
@@ -51,14 +53,24 @@ final class MPVMetalViewController: UIViewController {
     }
 
     nonisolated func shutdown() {
-        guard let handle = mpv else { return }
-        mpv = nil
-        mpv_set_wakeup_callback(handle, nil, nil)
-        mpv_terminate_destroy(handle)
+        handleLock.withLock {
+            guard let handle = mpv else { return }
+            mpv = nil
+            mpv_set_wakeup_callback(handle, nil, nil)
+            mpv_terminate_destroy(handle)
 
-        if let smbUserData {
-            Unmanaged<SMBSession>.fromOpaque(smbUserData).release()
-            self.smbUserData = nil
+            if let smbUserData {
+                Unmanaged<SMBSession>.fromOpaque(smbUserData).release()
+                self.smbUserData = nil
+            }
+        }
+    }
+
+    /// Runs `body` with the live handle while holding `handleLock`; `nil` once shut down.
+    nonisolated private func withHandle<T>(_ body: (OpaquePointer) -> T) -> T? {
+        handleLock.withLock {
+            guard let mpv else { return nil }
+            return body(mpv)
         }
     }
 
@@ -117,11 +129,14 @@ final class MPVMetalViewController: UIViewController {
         mpv_observe_property(handle, 0, MPVProperty.pausedForCache, MPV_FORMAT_FLAG)
         mpv_observe_property(handle, 0, MPVProperty.timePos, MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 0, MPVProperty.duration, MPV_FORMAT_DOUBLE)
-        mpv_observe_property(handle, 0, MPVProperty.estimatedVfFps, MPV_FORMAT_DOUBLE)
-        mpv_observe_property(handle, 0, MPVProperty.frameDropCount, MPV_FORMAT_INT64)
-        mpv_observe_property(handle, 0, MPVProperty.avsync, MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 0, MPVProperty.videoHeight, MPV_FORMAT_INT64)
-        mpv_observe_property(handle, 0, MPVProperty.demuxerCacheTime, MPV_FORMAT_DOUBLE)
+
+        if configuration.observesStats {
+            mpv_observe_property(handle, 0, MPVProperty.estimatedVfFps, MPV_FORMAT_DOUBLE)
+            mpv_observe_property(handle, 0, MPVProperty.frameDropCount, MPV_FORMAT_INT64)
+            mpv_observe_property(handle, 0, MPVProperty.avsync, MPV_FORMAT_DOUBLE)
+            mpv_observe_property(handle, 0, MPVProperty.demuxerCacheTime, MPV_FORMAT_DOUBLE)
+        }
 
         mpv_set_wakeup_callback(handle, { ctx in
             guard let ctx else { return }
@@ -259,38 +274,42 @@ final class MPVMetalViewController: UIViewController {
 
 
     private func getString(_ name: String) -> String? {
-        guard let mpv, let value = mpv_get_property_string(mpv, name) else { return nil }
-        defer { mpv_free(value) }
-        return String(cString: value)
+        withHandle { mpv -> String? in
+            guard let value = mpv_get_property_string(mpv, name) else { return nil }
+            defer { mpv_free(value) }
+            return String(cString: value)
+        } ?? nil
     }
 
     private func setString(_ name: String, _ value: String) {
-        guard let mpv else { return }
-        checkError(mpv_set_property_string(mpv, name, value))
+        withHandle { mpv in
+            checkError(mpv_set_property_string(mpv, name, value))
+        }
     }
 
     private func getFlag(_ name: String) -> Bool {
-        guard let mpv else { return false }
-        var data = Int32()
-        mpv_get_property(mpv, name, MPV_FORMAT_FLAG, &data)
-        return data != 0
+        withHandle { mpv in
+            var data = Int32()
+            mpv_get_property(mpv, name, MPV_FORMAT_FLAG, &data)
+            return data != 0
+        } ?? false
     }
 
     private func setDouble(_ name: String, _ value: Double) {
-        guard let mpv else { return }
-        var data = value
-        checkError(mpv_set_property(mpv, name, MPV_FORMAT_DOUBLE, &data))
+        withHandle { mpv in
+            var data = value
+            checkError(mpv_set_property(mpv, name, MPV_FORMAT_DOUBLE, &data))
+        }
     }
 
     private func setFlag(_ name: String, _ flag: Bool) {
-        guard let mpv else { return }
-        var data: Int32 = flag ? 1 : 0
-        mpv_set_property(mpv, name, MPV_FORMAT_FLAG, &data)
+        withHandle { mpv in
+            var data: Int32 = flag ? 1 : 0
+            mpv_set_property(mpv, name, MPV_FORMAT_FLAG, &data)
+        }
     }
 
     private func command(_ command: String, args: [String] = []) {
-        guard let mpv else { return }
-
         var cargs: [UnsafePointer<CChar>?] = ([command] + args).map { UnsafePointer(strdup($0)) }
         cargs.append(nil)
         defer {
@@ -298,18 +317,27 @@ final class MPVMetalViewController: UIViewController {
                 free(UnsafeMutablePointer(mutating: ptr!))
             }
         }
-        checkError(mpv_command(mpv, &cargs))
+        withHandle { mpv in
+            checkError(mpv_command(mpv, &cargs))
+        }
     }
 
     nonisolated private func readEvents() {
         queue.async { [weak self] in
             guard let self else { return }
-            while let mpv = self.mpv {
-                guard let event = mpv_wait_event(mpv, 0),
-                      event.pointee.event_id != MPV_EVENT_NONE else { break }
-                self.handle(event: event)
-            }
+            while self.handleNextEvent() {}
         }
+    }
+
+    /// Handles one pending event under `handleLock`. Returns `false` when there is nothing left to
+    /// read or the handle is gone.
+    nonisolated private func handleNextEvent() -> Bool {
+        withHandle { mpv in
+            guard let event = mpv_wait_event(mpv, 0),
+                  event.pointee.event_id != MPV_EVENT_NONE else { return false }
+            handle(event: event)
+            return event.pointee.event_id != MPV_EVENT_SHUTDOWN
+        } ?? false
     }
 
     nonisolated private func handle(event: UnsafePointer<mpv_event>) {
@@ -360,11 +388,9 @@ final class MPVMetalViewController: UIViewController {
                   + "\(String(cString: message.text))", terminator: "")
 
         case MPV_EVENT_SHUTDOWN:
+            // The handle is destroyed by shutdown(), never here: destroying it on this thread
+            // raced the main thread's own teardown.
             print("[mpv] shutdown")
-            if let mpv {
-                mpv_terminate_destroy(mpv)
-                self.mpv = nil
-            }
 
         default:
             if let name = mpv_event_name(event.pointee.event_id) {

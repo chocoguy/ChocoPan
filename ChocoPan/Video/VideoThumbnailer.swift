@@ -21,6 +21,7 @@ enum ThumbnailError: Error, CustomStringConvertible {
     case scalerUnavailable
     case imageCreationFailed
     case ioSetupFailed
+    case readFailed
 
     var description: String {
         switch self {
@@ -34,6 +35,7 @@ enum ThumbnailError: Error, CustomStringConvertible {
         case .scalerUnavailable: "could not create scaler"
         case .imageCreationFailed: "could not build CGImage"
         case .ioSetupFailed: "could not set up SMB reading"
+        case .readFailed: "network read failed"
         }
     }
 
@@ -50,7 +52,7 @@ extension ThumbnailError {
         case .noVideoStream, .decoderUnavailable, .decoderOpen,
              .noFrame, .scalerUnavailable, .imageCreationFailed:
             true
-        case .open, .streamInfo, .seek, .ioSetupFailed:
+        case .open, .streamInfo, .seek, .ioSetupFailed, .readFailed:
             false
         }
     }
@@ -97,18 +99,36 @@ nonisolated enum VideoThumbnailer {
         size: Int64,
         maxWidth: Int = 640
     ) async throws -> VideoThumbnail {
-        try await withCheckedThrowingContinuation { continuation in
-            smbQueue.async {
-                do {
-                    let input = try SMBAVInput(session: session, path: path, size: size)
-                    defer { input.close() }
-                    continuation.resume(
-                        returning: try extractFrame(format: input.format, maxWidth: maxWidth)
-                    )
-                } catch {
-                    continuation.resume(throwing: error)
+        // Jobs run one at a time on smbQueue. A job whose caller has gone away is skipped (or its
+        // reads aborted), so it doesn't hold up the thumbnails still on screen.
+        let flag = CancellationFlag()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                smbQueue.async {
+                    do {
+                        guard !flag.isCancelled else { throw CancellationError() }
+                        let input = try SMBAVInput(
+                            session: session,
+                            path: path,
+                            size: size,
+                            shouldContinue: { !flag.isCancelled }
+                        )
+                        defer { input.close() }
+                        do {
+                            continuation.resume(
+                                returning: try extractFrame(format: input.format, maxWidth: maxWidth)
+                            )
+                        } catch where input.hadReadError {
+                            // Don't let a dropped connection pass for a file with no usable frame.
+                            throw ThumbnailError.readFailed
+                        }
+                    } catch {
+                        continuation.resume(throwing: flag.isCancelled ? CancellationError() : error)
+                    }
                 }
             }
+        } onCancel: {
+            flag.cancel()
         }
     }
 
@@ -278,4 +298,14 @@ nonisolated enum VideoThumbnailer {
         }
         return image
     }
+}
+
+
+nonisolated private final class CancellationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool { lock.withLock { cancelled } }
+
+    func cancel() { lock.withLock { cancelled = true } }
 }

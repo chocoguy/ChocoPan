@@ -88,6 +88,8 @@ final class LibraryRescanner {
     private struct Result {
         var newShows = 0
         var newEpisodes = 0
+        var removedEpisodes = 0
+        var missingShows = 0
     }
 
     private func scanEpisodes(
@@ -105,9 +107,10 @@ final class LibraryRescanner {
 
             let folder = ScannedFolder(name: anime.folderName, path: anime.folderPath, modified: nil)
             do {
-                let files = try await SMBLibraryScanner.scanEpisodes(session: session, folder: folder)
-                result.newEpisodes += merge(files, into: anime, context: context)
+                let scanned = try await SMBLibraryScanner.scanEpisodes(session: session, folder: folder)
+                merge(scanned, into: anime, context: context, result: &result)
             } catch let error as POSIXError where error.code == .ENOENT {
+                markMissing(anime, result: &result)
             }
 
             phase = .listing(done: index + 1, total: shows.count)
@@ -134,8 +137,7 @@ final class LibraryRescanner {
 
         for folder in folders {
             if let anime = existing[folder.path] {
-                result.newEpisodes += merge(folder.files, into: anime, context: context)
-                anime.missingSince = nil
+                merge(folder, into: anime, context: context, result: &result)
                 continue
             }
 
@@ -159,18 +161,62 @@ final class LibraryRescanner {
             result.newEpisodes += folder.files.count
         }
 
+        // Shows whose folder is no longer on the share. They are hidden, not deleted, so their
+        // metadata and watch history come back if the folder does.
+        let scannedPaths = Set(folders.map(\.path))
+        for anime in source.anime where !anime.folderPath.isEmpty && !scannedPaths.contains(anime.folderPath) {
+            markMissing(anime, result: &result)
+        }
+
         return result
     }
 
 
-    private func merge(_ files: [ScannedFile], into anime: Anime, context: ModelContext) -> Int {
-        let known = Set(anime.episodes.map(\.relativeFilePath))
-        let added = files.filter { !known.contains($0.relativePath) }
+    /// Brings a show's episodes in line with its folder: adds new files, removes episodes whose
+    /// file is gone, and refreshes ones whose file was replaced.
+    private func merge(
+        _ folder: ScannedFolder,
+        into anime: Anime,
+        context: ModelContext,
+        result: inout Result
+    ) {
+        let files = folder.files
+        anime.missingSince = nil
+        // The folder is there but lists no video files: leave the episodes alone rather than
+        // emptying the show, so a bad listing can't wipe its watch history.
+        guard !files.isEmpty || !folder.unsettledPaths.isEmpty else { return }
 
-        for file in added {
-            context.insert(episode(from: file, anime: anime))
+        let scanned = Dictionary(files.map { ($0.relativePath, $0) }, uniquingKeysWith: { first, _ in first })
+        let existing = anime.episodes
+        let known = Set(existing.map(\.relativeFilePath))
+
+        for episode in existing {
+            // Still being written (e.g. replaced in place): keep it as-is until it settles.
+            if folder.unsettledPaths.contains(episode.relativeFilePath) { continue }
+
+            guard let file = scanned[episode.relativeFilePath] else {
+                context.delete(episode)
+                result.removedEpisodes += 1
+                continue
+            }
+            if episode.fileSize != file.size
+                || abs(episode.fileModified.timeIntervalSince(file.modified)) >= 1 {
+                episode.fileSize = file.size
+                episode.fileModified = file.modified
+                episode.thumbnailUnavailable = false
+            }
         }
-        return added.count
+
+        for file in files where !known.contains(file.relativePath) {
+            context.insert(episode(from: file, anime: anime))
+            result.newEpisodes += 1
+        }
+    }
+
+    private func markMissing(_ anime: Anime, result: inout Result) {
+        guard anime.missingSince == nil else { return }
+        anime.missingSince = .now
+        result.missingShows += 1
     }
 
     private func episode(from file: ScannedFile, anime: Anime) -> AnimeEpisode {
@@ -185,15 +231,19 @@ final class LibraryRescanner {
     }
 
     private static func summary(_ result: Result, mode: Mode) -> String {
-        let episodes = "\(result.newEpisodes) new episode\(result.newEpisodes == 1 ? "" : "s")"
-
-        switch mode {
-        case .episodes:
-            return result.newEpisodes == 0 ? "No new episodes." : "Found \(episodes)."
-        case .full:
-            guard result.newShows + result.newEpisodes > 0 else { return "No new shows or episodes." }
-            let shows = "\(result.newShows) new show\(result.newShows == 1 ? "" : "s")"
-            return "Found \(shows) and \(episodes)."
+        func count(_ value: Int, _ noun: String) -> String {
+            "\(value) \(noun)\(value == 1 ? "" : "s")"
         }
+
+        var parts: [String] = []
+        if result.newShows > 0 { parts.append(count(result.newShows, "new show")) }
+        if result.newEpisodes > 0 { parts.append(count(result.newEpisodes, "new episode")) }
+        if result.removedEpisodes > 0 { parts.append(count(result.removedEpisodes, "episode") + " removed") }
+        if result.missingShows > 0 { parts.append(count(result.missingShows, "show") + " no longer on the share") }
+
+        guard !parts.isEmpty else {
+            return mode == .full ? "No new shows or episodes." : "No new episodes."
+        }
+        return parts.joined(separator: " · ") + "."
     }
 }

@@ -26,12 +26,22 @@ actor ThumbnailProvider {
     private var connection: Task<SMBSession, Error>?
     private var connectedSource: ThumbnailSource?
     private var idleTask: Task<Void, Never>?
+    /// Requests still using the connection; the idle disconnect waits for this to reach zero.
+    private var activeRequests = 0
 
     func thumbnail(source: ThumbnailSource, path: String, maxWidth: Int) async throws -> CGImage {
-        let session = try await session(for: source)
-        scheduleIdleDisconnect()
+        activeRequests += 1
+        idleTask?.cancel()
+        idleTask = nil
+        defer {
+            activeRequests -= 1
+            if activeRequests == 0 { scheduleIdleDisconnect() }
+        }
 
+        let session = try await session(for: source)
+        try Task.checkCancellation()
         let size = try await session.fileSize(path: path)
+        try Task.checkCancellation()
         let thumbnail = try await VideoThumbnailer.thumbnail(
             session: session,
             path: path,
@@ -79,8 +89,13 @@ actor ThumbnailProvider {
         idleTask = Task { [weak self] in
             try? await Task.sleep(for: Self.idleTimeout)
             guard !Task.isCancelled else { return }
-            await self?.disconnect()
+            await self?.disconnectIfIdle()
         }
+    }
+
+    private func disconnectIfIdle() async {
+        guard activeRequests == 0 else { return }
+        await disconnect()
     }
 
     func disconnect() async {

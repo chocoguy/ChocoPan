@@ -10,8 +10,16 @@ nonisolated final class SMBAVInput {
     private var io: UnsafeMutablePointer<AVIOContext>?
     private var cursor: Unmanaged<SMBReadCursor>?
 
-    init(session: SMBSession, path: String, size: Int64) throws {
-        let cursor = Unmanaged.passRetained(SMBReadCursor(session: session, path: path, size: size))
+    /// `shouldContinue` is polled between network reads; returning `false` aborts the read.
+    init(
+        session: SMBSession,
+        path: String,
+        size: Int64,
+        shouldContinue: @escaping @Sendable () -> Bool = { true }
+    ) throws {
+        let cursor = Unmanaged.passRetained(
+            SMBReadCursor(session: session, path: path, size: size, shouldContinue: shouldContinue)
+        )
 
         guard let buffer = av_malloc(Self.bufferSize) else {
             cursor.release()
@@ -54,6 +62,11 @@ nonisolated final class SMBAVInput {
         self.cursor = cursor
     }
 
+    /// True when a network read failed, so a decode failure says nothing about the file itself.
+    var hadReadError: Bool {
+        cursor?.takeUnretainedValue().hadReadError ?? false
+    }
+
     deinit {
         close()
     }
@@ -81,30 +94,41 @@ nonisolated final class SMBAVInput {
 
 nonisolated private final class SMBReadCursor: @unchecked Sendable {
     static let eof: Int32 = -541_478_725
+    static let ioError: Int32 = -EIO
 
     private let session: SMBSession
     private let path: String
     private let size: Int64
+    private let shouldContinue: @Sendable () -> Bool
     private var offset: Int64 = 0
+    private(set) var hadReadError = false
 
-    init(session: SMBSession, path: String, size: Int64) {
+    init(session: SMBSession, path: String, size: Int64, shouldContinue: @escaping @Sendable () -> Bool) {
         self.session = session
         self.path = path
         self.size = size
+        self.shouldContinue = shouldContinue
     }
 
     func read(into buffer: UnsafeMutablePointer<UInt8>, count: Int) -> Int32 {
         guard count > 0, offset < size else { return Self.eof }
 
         let wanted = Int(min(Int64(count), size - offset))
-        guard let data = session.readSync(path: path, offset: offset, length: wanted),
+        guard let data = session.readSync(
+                  path: path,
+                  offset: offset,
+                  length: wanted,
+                  shouldContinue: shouldContinue
+              ),
               !data.isEmpty else {
-            return Self.eof
+            hadReadError = true
+            return Self.ioError
         }
 
-        data.copyBytes(to: buffer, count: data.count)
-        offset += Int64(data.count)
-        return Int32(data.count)
+        let count = min(data.count, wanted)
+        data.copyBytes(to: buffer, count: count)
+        offset += Int64(count)
+        return Int32(count)
     }
 
     func seek(to requested: Int64, whence: Int32) -> Int64 {

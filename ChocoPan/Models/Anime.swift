@@ -153,10 +153,13 @@ extension Anime {
     }
 
     
+    /// Play order: regular episodes by number, then OVAs by number.
+    static func playsBefore(_ lhs: AnimeEpisode, _ rhs: AnimeEpisode) -> Bool {
+        (lhs.isOva ? 1 : 0, lhs.episodeNumber) < (rhs.isOva ? 1 : 0, rhs.episodeNumber)
+    }
+
     var orderedEpisodes: [AnimeEpisode] {
-        episodes.sorted {
-            ($0.isOva ? 1 : 0, $0.episodeNumber) < ($1.isOva ? 1 : 0, $1.episodeNumber)
-        }
+        episodes.sorted(by: Self.playsBefore)
     }
 
  
@@ -170,11 +173,14 @@ extension Anime {
     }
 
    
+    /// Read by every library card on every render, so it scans once instead of sorting.
     var nextEpisode: AnimeEpisode? {
-        let ordered = orderedEpisodes
-        let inProgress = ordered
+        let all = episodes
+        let inProgress = all.lazy
             .filter { !$0.watched && $0.playbackPositionSeconds > 0 }
             .max { $0.lastPlayedDate < $1.lastPlayedDate }
-        return inProgress ?? ordered.first { !$0.watched } ?? ordered.first
+        return inProgress
+            ?? all.lazy.filter { !$0.watched }.min(by: Self.playsBefore)
+            ?? all.min(by: Self.playsBefore)
     }
 }

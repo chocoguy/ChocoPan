@@ -60,6 +60,10 @@ struct MPVPlayerView: UIViewControllerRepresentable {
 
     @MainActor
     final class Coordinator: MPVPlayerDelegate, ObservableObject {
+        /// mpv reports time-pos every frame; nothing on screen needs more than a few updates a
+        /// second, and each published change re-renders every view observing the coordinator.
+        private static let timePosResolution: Double = 0.25
+
         weak var player: MPVMetalViewController?
         private(set) var playUrl: URL
         var smbSession: SMBSession?
@@ -91,7 +95,8 @@ struct MPVPlayerView: UIViewControllerRepresentable {
             switch event {
             case .pause(let value): isPaused = value
             case .buffering(let value): isBuffering = value
-            case .timePos(let value): timePos = value
+            case .timePos(let value):
+                if abs(value - timePos) >= Self.timePosResolution { timePos = value }
             case .duration(let value): duration = value
             case .fileLoaded:
                 isLoaded = true

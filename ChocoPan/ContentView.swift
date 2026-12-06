@@ -30,10 +30,12 @@ struct ContentView: View {
 
 
     private func scanOnLaunch() async {
-        guard ChocoPanSettings.shared(in: context).autoScanOnLaunch,
-              let source = try? context.fetch(FetchDescriptor<LibrarySource>()).first else {
+        guard let source = try? context.fetch(FetchDescriptor<LibrarySource>()).first else {
+            // No library yet: open setup, whose first screen also offers the demo.
+            navigation.isShowingSetup = true
             return
         }
+        guard ChocoPanSettings.shared(in: context).autoScanOnLaunch else { return }
         await LibraryRescanner.shared.rescan(source, mode: .episodes, context: context)
     }
 }

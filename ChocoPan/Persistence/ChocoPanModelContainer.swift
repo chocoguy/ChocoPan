@@ -30,8 +30,10 @@ enum ChocoPanModelContainer {
     /// In-memory container for SwiftUI previews and tests.
     static let preview: ModelContainer = inMemoryContainer()
 
-    private static func inMemoryContainer() -> ModelContainer {
+    /// A throwaway store that is never written to disk. `name` keeps separate in-memory stores apart.
+    static func inMemoryContainer(named name: String? = nil) -> ModelContainer {
         let configuration = ModelConfiguration(
+            name,
             schema: schema,
             isStoredInMemoryOnly: true,
             cloudKitDatabase: .none

@@ -24,6 +24,8 @@ final class PlaybackSession {
     private let context: ModelContext
     private let nowPlaying = NowPlayingController()
     private var session: SMBSession?
+    /// Plays this URL directly instead of opening the episode over SMB (used by the setup demo).
+    private let streamURL: URL?
     /// Once the viewer picks a preset by hand, stop imposing the resolution default on them.
     private var hasOverriddenPreset = false
     private var hasCountedAsWatched = false
@@ -31,10 +33,11 @@ final class PlaybackSession {
     private var countdownTask: Task<Void, Never>?
     private var isStopped = false
 
-    init(episode: AnimeEpisode, settings: ChocoPanSettings, context: ModelContext) {
+    init(episode: AnimeEpisode, settings: ChocoPanSettings, context: ModelContext, streamURL: URL? = nil) {
         self.episode = episode
         self.settings = settings
         self.context = context
+        self.streamURL = streamURL
     }
 
 
@@ -55,6 +58,12 @@ final class PlaybackSession {
 
 
     func start() async {
+        if let streamURL {
+            phase = .connecting("Opening \(episode.fileName)")
+            begin(with: MPVPlayerView.Coordinator(playUrl: streamURL))
+            return
+        }
+
         guard let source = episode.anime?.source else {
             phase = .failed("This episode is not attached to a library source. Re-run setup in Settings.")
             return
@@ -66,28 +75,40 @@ final class PlaybackSession {
             phase = .connecting(step)
             let session = try SMBSession.make(for: source)
             try await session.connect(share: source.share)
+            // The viewer may have left while we were connecting; don't start anything for them.
+            guard !isStopped else {
+                await session.disconnect()
+                return
+            }
             self.session = session
 
             step = "Opening \(episode.fileName)"
             phase = .connecting(step)
             let token = try await session.prepare(path: episode.relativeFilePath)
+            // stop() already disconnected `self.session` if it ran during prepare.
+            guard !isStopped else { return }
 
             let coordinator = MPVPlayerView.Coordinator(
                 playUrl: SMBStreamProtocol.url(forToken: token)
             )
             coordinator.smbSession = session
-            coordinator.configuration = PlayerConfiguration(settings: settings)
-            coordinator.startAtSeconds = resumePosition(for: episode)
-            attach(to: coordinator)
-
-            self.coordinator = coordinator
-            phase = .playing
-            activateNowPlaying()
-            startProgressTicker()
+            begin(with: coordinator)
         } catch {
+            guard !isStopped else { return }
             print("[player] failed while \(step.lowercased()): \(error)")
             phase = .failed("\(step):\n\(error)")
         }
+    }
+
+    private func begin(with coordinator: MPVPlayerView.Coordinator) {
+        coordinator.configuration = PlayerConfiguration(settings: settings)
+        coordinator.startAtSeconds = resumePosition(for: episode)
+        attach(to: coordinator)
+
+        self.coordinator = coordinator
+        phase = .playing
+        activateNowPlaying()
+        startProgressTicker()
     }
 
     func stop() {
@@ -342,6 +363,7 @@ final class PlaybackSession {
         guard let session, let coordinator else { return }
         do {
             let token = try await session.prepare(path: next.relativeFilePath)
+            guard !isStopped else { return }
             episode = next
             hasCountedAsWatched = false
             hasOverriddenPreset = false

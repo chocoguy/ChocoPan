@@ -74,7 +74,15 @@ actor ImageCacher {
     private let directory: URL
     private let format: StorageFormat
     private let memory = NSCache<NSString, CGImage>()
-    private var inFlight: [ImageKey: Task<CGImage, Error>] = [:]
+    private var inFlight: [ImageKey: InFlight] = [:]
+
+    /// One shared load per key. `waiters` counts callers still interested; when the last one is
+    /// cancelled (its view scrolled away) the load is cancelled too, so it stops holding up the
+    /// images that are still on screen.
+    private struct InFlight {
+        let task: Task<CGImage, Error>
+        var waiters: Int
+    }
 
     init(memoryLimitBytes: Int = 64 * 1024 * 1024) {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -93,33 +101,57 @@ actor ImageCacher {
         if let cached = memory.object(forKey: key.cacheKey) {
             return cached
         }
-        if let existing = inFlight[key] {
-            return try await existing.value
+
+        let task: Task<CGImage, Error>
+        if var existing = inFlight[key] {
+            existing.waiters += 1
+            inFlight[key] = existing
+            task = existing.task
+        } else {
+            let url = fileURL(for: key)
+            let format = self.format
+
+            task = Task<CGImage, Error> {
+                if let onDisk = Self.read(from: url) {
+                    Self.touch(url)
+                    return onDisk
+                }
+                try Task.checkCancellation()
+                let produced = try await produce()
+                do {
+                    try Self.write(produced, to: url, format: format)
+                } catch {
+                    print("ImageCacher: could not cache \(url.lastPathComponent): \(error)")
+                    Self.sweepTemporaries(in: url.deletingLastPathComponent())
+                }
+                return produced
+            }
+            inFlight[key] = InFlight(task: task, waiters: 1)
         }
 
-        let url = fileURL(for: key)
-        let format = self.format
-
-        let task = Task<CGImage, Error> {
-            if let onDisk = Self.read(from: url) {
-                Self.touch(url)
-                return onDisk
-            }
-            let produced = try await produce()
-            do {
-                try Self.write(produced, to: url, format: format)
-            } catch {
-                print("ImageCacher: could not cache \(url.lastPathComponent): \(error)")
-                Self.sweepTemporaries(in: url.deletingLastPathComponent())
-            }
-            return produced
+        let result = await withTaskCancellationHandler {
+            await task.result
+        } onCancel: {
+            Task { await self.dropWaiter(for: key, task: task) }
         }
-        inFlight[key] = task
-        defer { inFlight[key] = nil }
 
-        let image = try await task.value
+        if inFlight[key]?.task == task {
+            inFlight[key] = nil
+        }
+        let image = try result.get()
         memory.setObject(image, forKey: key.cacheKey, cost: Self.cost(of: image))
         return image
+    }
+
+    private func dropWaiter(for key: ImageKey, task: Task<CGImage, Error>) {
+        guard var entry = inFlight[key], entry.task == task else { return }
+        entry.waiters -= 1
+        if entry.waiters > 0 {
+            inFlight[key] = entry
+        } else {
+            inFlight[key] = nil
+            task.cancel()
+        }
     }
 
   

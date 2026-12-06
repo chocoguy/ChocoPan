@@ -16,6 +16,15 @@ struct SetupWizardView: View {
             case .instructions:
                 SetupInstructionsStep {
                     coordinator.advance(to: .credentials)
+                } onTryDemo: {
+                    coordinator.advance(to: .demo)
+                }
+
+            case .demo:
+                DemoShowView {
+                    coordinator.advance(to: .credentials)
+                } onBack: {
+                    coordinator.back()
                 }
 
             case .credentials:
@@ -54,7 +63,7 @@ struct SetupWizardView: View {
         switch coordinator.step {
         case .instructions:
             onCancel()
-        case .credentials, .selectShare:
+        case .demo, .credentials, .selectShare:
             coordinator.back()
         case .scanning:
             coordinator.cancelScan()

@@ -8,6 +8,7 @@ struct SettingsForm: View {
     @Query private var settingsRecords: [ChocoPanSettings]
 
     @State private var isConfirmingRemoval = false
+    @State private var isShowingAcknowledgements = false
     @State private var refresher = ImageCacheRefresher()
     @State private var cacheStatistics = CacheStatistics(fileCount: 0, byteCount: 0)
 
@@ -15,10 +16,15 @@ struct SettingsForm: View {
     private let rescanner = LibraryRescanner.shared
 
     var body: some View {
-        if let source = librarySources.first {
-            configured(source)
-        } else {
-            unconfigured
+        Group {
+            if let source = librarySources.first {
+                configured(source)
+            } else {
+                unconfigured
+            }
+        }
+        .fullScreenCover(isPresented: $isShowingAcknowledgements) {
+            AcknowledgementsForm()
         }
     }
 
@@ -39,6 +45,10 @@ struct SettingsForm: View {
 
             Button("Start") { navigation.isShowingSetup = true }
                 .buttonStyle(.borderedProminent)
+
+            Button("Acknowledgements") { isShowingAcknowledgements = true }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(80)
@@ -96,6 +106,17 @@ struct SettingsForm: View {
                 if let settings {
                     AdvancedSettingsSection(settings: settings)
                 }
+
+                SettingsCard(title: "About") {
+                    Text("ChocoPan is built with open-source software, including mpv and FFmpeg.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        isShowingAcknowledgements = true
+                    } label: {
+                        Label("Acknowledgements", systemImage: "doc.text")
+                    }
+                }
             }
             .padding(80)
         }
@@ -152,6 +173,14 @@ struct SettingsForm: View {
     }
 
     private func rebuildCache() async {
+        // Give episodes whose thumbnail failed before another try.
+        for show in anime {
+            for episode in show.episodes where episode.thumbnailUnavailable {
+                episode.thumbnailUnavailable = false
+            }
+        }
+        try? context.save()
+
         await refresher.rebuild(posterURLs: posterURLs)
         if let settings {
             await ImageCacher.shared.evictIfNeeded(limitMB: settings.thumbnailCacheLimitMB)
